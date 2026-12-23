@@ -38,11 +38,13 @@ def test_unbrauchbare_zahlen_fallen_auf_den_standard_zurueck(monkeypatch, wert):
 def test_env_datei_ergaenzt_nur_was_fehlt(monkeypatch, tmp_path):
     """Kommentare und kaputte Zeilen stoeren nicht, gesetzte Variablen gewinnen."""
     datei = tmp_path / ".env"
-    datei.write_text("# Kommentar\n\nohne Gleichheitszeichen\nCB_TEST_NEU = a=b \nCB_TEST_DA=datei\n", encoding="utf-8")
+    datei.write_text("# CB_TEST_ALT=x\n\nohne Gleichheitszeichen\nCB_TEST_NEU = a=b \nCB_TEST_DA=datei\n", encoding="utf-8")
     monkeypatch.setenv("CB_TEST_NEU", "")  # merkt sich den Ausgangszustand fuer das Aufraeumen
     monkeypatch.delenv("CB_TEST_NEU")
     monkeypatch.setenv("CB_TEST_DA", "umgebung")
+    vorher = set(os.environ)
     config.load_env(datei)
+    assert set(os.environ) - vorher == {"CB_TEST_NEU"}
     assert (os.environ["CB_TEST_NEU"], os.environ["CB_TEST_DA"]) == ("a=b", "umgebung")
 
 
