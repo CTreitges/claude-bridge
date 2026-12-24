@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # (load_env ueberschreibt gesetzte Variablen nicht).
 TOKEN = "test-token-geheim-und-lang-genug-0123456789"
 os.environ["BRIDGE_TOKEN"] = TOKEN
+os.environ["BRIDGE_TOKEN_SHA256"] = ""
 for key in (
     "CLAUDE_DEFAULT_MODEL",
     "CLAUDE_DEFAULT_EFFORT",

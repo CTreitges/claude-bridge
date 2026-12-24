@@ -1,5 +1,7 @@
 """Die HTTP-Schicht. sessions.start ist durchgehend ersetzt — hier startet NIE eine echte Session."""
 
+import hashlib
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -87,11 +89,55 @@ def test_platzhalter_aus_der_vorlage_gilt_nie_als_token(client, starts, monkeypa
     assert client.get("/health").json()["configured"] is False
 
 
+def test_hash_in_env_reicht_und_gilt_vor_dem_klartext(client, starts, monkeypatch):
+    neu = "ein-anderes-token-geheim-und-lang-genug-987"
+    monkeypatch.setenv("BRIDGE_TOKEN_SHA256", hashlib.sha256(neu.encode()).hexdigest().upper())
+    assert client.post("/v1/task", json=auftrag(), headers={"Authorization": f"Bearer {neu}"}).status_code == 202
+    assert client.post("/v1/task", json=auftrag("r2"), headers=KOPF).status_code == 401  # alter Klartext
+    monkeypatch.setenv("BRIDGE_TOKEN", "")
+    assert client.post("/v1/task", json=auftrag("r3"), headers={"Authorization": f"Bearer {neu}"}).status_code == 202
+
+
+def test_der_hash_selbst_ist_kein_token(client, starts, monkeypatch):
+    digest = hashlib.sha256(TOKEN.encode()).hexdigest()
+    monkeypatch.setenv("BRIDGE_TOKEN_SHA256", digest)
+    assert client.post("/v1/task", json=auftrag(), headers={"Authorization": f"Bearer {digest}"}).status_code == 401
+    assert starts == []
+
+
+def test_unbrauchbarer_hash_haelt_den_dienst_zu(client, starts, monkeypatch):
+    """Auch dann, wenn daneben noch ein gueltiger Klartext steht."""
+    monkeypatch.setenv("BRIDGE_TOKEN_SHA256", "abc")
+    assert client.post("/v1/task", json=auftrag(), headers=KOPF).status_code == 401
+    assert client.get("/health").json()["configured"] is False
+
+
+@pytest.mark.parametrize("schwach", ["kurz", "hier-ein-langes-zufaelliges-token"])
+def test_hash_eines_schwachen_tokens_oeffnet_nichts(client, starts, monkeypatch, schwach):
+    monkeypatch.setenv("BRIDGE_TOKEN_SHA256", hashlib.sha256(schwach.encode()).hexdigest())
+    assert client.post("/v1/task", json=auftrag(), headers={"Authorization": f"Bearer {schwach}"}).status_code == 401
+
+
+def test_klartext_warnt_beim_start_ohne_den_wert(monkeypatch, caplog):
+    config.warn_about_token()
+    assert "--convert" in caplog.text
+    assert TOKEN not in caplog.text
+    caplog.clear()
+    monkeypatch.setenv("BRIDGE_TOKEN", "")
+    monkeypatch.setenv("BRIDGE_TOKEN_SHA256", hashlib.sha256(TOKEN.encode()).hexdigest())
+    config.warn_about_token()
+    assert caplog.text == ""
+    monkeypatch.setenv("BRIDGE_TOKEN_SHA256", "kein-hash")
+    config.warn_about_token()
+    assert "SHA256" in caplog.text and "kein-hash" not in caplog.text
+
+
 def test_vorlage_laesst_das_token_leer():
     from pathlib import Path
 
     vorlage = (Path(__file__).resolve().parent.parent / ".env.example").read_text()
-    assert "\nBRIDGE_TOKEN=\n" in vorlage
+    assert "\nBRIDGE_TOKEN_SHA256=\n" in vorlage
+    assert "\nBRIDGE_TOKEN=" not in vorlage
 
 
 def test_fehlversuche_sperren_den_absender(client, starts):
@@ -125,6 +171,24 @@ def test_absender_nimmt_letzten_eintrag_von_x_forwarded_for(client):
         headers = {"x-forwarded-for": "1.1.1.1, 203.0.113.7"}
 
     assert main.absender(Anfrage()) == "203.0.113.7"
+
+
+def test_sperre_gilt_fuer_das_ganze_ipv6_netz(client, starts):
+    client = TestClient(main.app, client=("127.0.0.1", 50000))
+    for i in range(config.AUTH_FAIL_LIMIT):
+        client.post("/v1/task", json=auftrag(), headers={"Authorization": "Bearer falsch", "X-Forwarded-For": f"2001:db8::{i + 1:x}"})
+    nachbar = client.post("/v1/task", json=auftrag(), headers={**KOPF, "X-Forwarded-For": "2001:db8:0:0:9::9"})
+    assert nachbar.status_code == 429
+    anderes_netz = client.post("/v1/task", json=auftrag(), headers={**KOPF, "X-Forwarded-For": "2001:db8:0:1::1"})
+    assert anderes_netz.status_code == 202
+
+
+@pytest.mark.parametrize(
+    "adresse, erwartet",
+    [("203.0.113.7", "203.0.113.7"), ("::1", "::/64"), ("::ffff:203.0.113.7", "203.0.113.7"), ("fe80::1%eth0", "fe80::/64"), ("testclient", "testclient"), ("", "")],
+)
+def test_netz(adresse, erwartet):
+    assert main.netz(adresse) == erwartet
 
 
 def test_x_forwarded_for_von_aussen_wird_ignoriert():
@@ -170,6 +234,33 @@ def test_zu_langes_transkript_422(client, starts):
     antwort = client.post("/v1/task", json=auftrag(transcript=lang), headers=KOPF)
     assert antwort.status_code == 422
     assert starts == []
+    # Die App zeigt `detail` an; das Diktat gehoert nicht in die Antwort.
+    assert antwort.json()["status"] == "error"
+    assert "transcript" in antwort.json()["detail"]
+    assert "xxx" not in antwort.text
+
+
+@pytest.mark.parametrize("feld", ['"duration_ms": 1e999', '"request_id": "\\ud800"'])
+def test_nicht_darstellbare_werte_sind_422_statt_500(starts, feld):
+    client = TestClient(main.app, raise_server_exceptions=False)
+    antwort = client.post("/v1/task", content='{"transcript": "a", "request_id": "r", %s}' % feld, headers=KOPF)
+    assert antwort.status_code == 422
+    assert starts == []
+
+
+def test_kaputtes_json_bekommt_eine_lesbare_meldung(client):
+    antwort = client.post("/v1/task", content='{"transcript": geheim', headers=KOPF)
+    assert antwort.status_code == 422
+    assert antwort.json() == {"status": "error", "detail": "Die Anfrage ist kein gueltiges JSON"}
+
+
+def test_zeilenumbruch_in_der_kennung_faelscht_keine_logzeile(client, starts, caplog):
+    caplog.set_level("INFO", logger="claude-bridge")
+    for _ in range(2):  # zweimal: auch die Meldung "war schon da"
+        client.post("/v1/task", json=auftrag("x\nINFO claude-bridge: gefaelscht"), headers=KOPF)
+    zeilen = [r.getMessage() for r in caplog.records if r.name == "claude-bridge"]
+    assert len(zeilen) == 2
+    assert not any("\n" in z for z in zeilen)
 
 
 @pytest.mark.parametrize(

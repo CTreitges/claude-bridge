@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Richtet claude-bridge als systemd-User-Dienst ein. Mehrfach ausfuehrbar: eine vorhandene
-# .env bleibt unangetastet, das Token erscheint weder in der Ausgabe noch in einer
-# Kommandozeile.
+# .env bleibt unangetastet. Ein Token legt das Skript nicht an, das macht danach
+# `python3 -m app.token_setup --new` im eigenen Terminal.
 #
 #   ./install.sh                                  # Port 8097
 #   PORT=8123 ./install.sh                        # anderer Port
@@ -38,16 +38,10 @@ if [ -f .env ]; then
     echo "   WARNUNG: CLAUDE_BIN=$CLAUDE_BIN steht nicht in .env — dort eintragen" >&2
   fi
 else
-  # Token, Vorlage und Ziel bleiben in Python: das Token taucht in keiner Kommandozeile auf.
   CLAUDE_BIN="$CLAUDE_BIN" python3 - <<'PY'
 import os
-import secrets
 
-lines = []
-for line in open(".env.example", encoding="utf-8").read().splitlines():
-    if line.strip().startswith("BRIDGE_TOKEN="):
-        line = "BRIDGE_TOKEN=" + secrets.token_urlsafe(32)
-    lines.append(line)
+lines = open(".env.example", encoding="utf-8").read().splitlines()
 claude_bin = os.environ["CLAUDE_BIN"]
 if claude_bin != os.path.expanduser("~/.local/bin/claude"):
     lines.append("CLAUDE_BIN=" + claude_bin)
@@ -55,9 +49,12 @@ fd = os.open(".env", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write("\n".join(lines) + "\n")
 PY
-  echo "   angelegt mit neuem Token (chmod 600)"
+  echo "   angelegt (chmod 600), noch ohne Token"
 fi
 chmod 600 .env
+if grep -q "^BRIDGE_TOKEN=." .env; then
+  echo "   WARNUNG: das Token steht im Klartext in .env — umstellen: cd $DIR && python3 -m app.token_setup --convert" >&2
+fi
 
 echo "== systemd-User-Unit"
 mkdir -p "$(dirname "$UNIT")"
@@ -102,6 +99,6 @@ cat <<TEXT
 
 Fertig. Noch zu tun:
   1. TLS davor (Caddy/nginx, siehe README) auf 127.0.0.1:$PORT.
-  2. Token in der App eintragen — anzeigen (nur im eigenen Terminal!):
-       grep ^BRIDGE_TOKEN= $DIR/.env | cut -d= -f2-
+  2. Falls noch keins gesetzt ist: Token erzeugen (nur im eigenen Terminal!) und in der App eintragen:
+       cd $DIR && python3 -m app.token_setup --new && systemctl --user restart claude-bridge
 TEXT

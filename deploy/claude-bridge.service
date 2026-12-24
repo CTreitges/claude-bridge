@@ -8,7 +8,7 @@ After=network.target
 Type=exec
 WorkingDirectory=@DIR@
 # Fuehrendes "-": der Dienst startet auch ohne .env. Er ist dann fail-closed —
-# ohne BRIDGE_TOKEN beantwortet er jeden Auftrag mit 401, /health meldet
+# ohne Token beantwortet er jeden Auftrag mit 401, /health meldet
 # "configured": false.
 EnvironmentFile=-@DIR@/.env
 # Diesen PATH erben die Claude-Sessions. claude liegt bei der Standardinstallation in
