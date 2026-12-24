@@ -86,7 +86,7 @@ def test_convert_weist_auf_ein_auskommentiertes_token_hin(dotenv, capsys):
     token_setup.main(["--convert", "--env", str(dotenv)])
     aus = capsys.readouterr().out
     assert "Kommentarzeile" in aus and "frueheres-token" not in aus
-    dotenv.write_text(f"{vorlage}BRIDGE_TOKEN={TOKEN}\n", encoding="utf-8")
+    dotenv.write_text(f"{vorlage}#BRIDGE_TOKEN=\nBRIDGE_TOKEN={TOKEN}\n", encoding="utf-8")
     token_setup.main(["--convert", "--env", str(dotenv)])
     assert "Kommentarzeile" not in capsys.readouterr().out
 

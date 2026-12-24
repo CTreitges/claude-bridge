@@ -94,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         write_private(args.env, replace_token(text, digest_to_keep(text)))
         print("In .env gilt jetzt der SHA-256-Wert. Das Token in der App bleibt gleich.")
-    if re.search(r"^\s*#.*BRIDGE_TOKEN\s*=\s*[^\s<]", text, re.MULTILINE):
+    if re.search(r"^\s*#.*BRIDGE_TOKEN[ \t]*=[ \t]*[^\s<]", text, re.MULTILINE):
         print("Achtung: In einer Kommentarzeile von .env steht noch ein Token. Bitte von Hand loeschen.")
     print("Danach: systemctl --user restart claude-bridge")
     return 0
