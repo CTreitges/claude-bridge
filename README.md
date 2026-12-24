@@ -32,7 +32,8 @@ Der Dienst bindet ausschließlich auf `127.0.0.1` — nach außen führt einzig 
 
 > **Das Token ist ein Schlüssel zu deinem Server.** Wer es kennt, lässt Claude mit deinen Rechten
 > arbeiten — mit den Berechtigungen, die du Claude Code gegeben hast (bei `bypassPermissions`
-> also ohne Rückfrage). Lang und zufällig, nur in `.env` und in der App, nie im Chat.
+> also ohne Rückfrage). Lang und zufällig, nur in der App, nie im Chat. Auf dem Server steht nur
+> sein SHA-256-Wert; daraus lässt es sich nicht zurückrechnen.
 
 ## Ablauf eines Auftrags
 
@@ -93,11 +94,11 @@ Content-Type: application/json
 | 400 | Transkript leer (`bridge: "claude-bridge"` weist den Dienst für „Verbindung prüfen“ aus) |
 | 401 | Token fehlt oder stimmt nicht, oder der Dienst hat keins (≥ 32 Zeichen) |
 | 422 | Transkript länger als 20 000 Zeichen, unbekanntes Modell oder Effort |
-| 429 | mehr als 6 Aufträge pro Minute · schon 5 Sessions offen · 10 falsche Tokens in 10 Minuten von derselben Adresse |
+| 429 | mehr als 6 Aufträge pro Minute · schon 5 Sessions offen · 10 falsche Tokens in 10 Minuten vom selben Anschluss |
 | 503 | Session ließ sich nicht starten — die `request_id` wird wieder freigegeben |
 
-`GET /health` verrät nichts Geheimes: `{"status": "ok", "configured": true}`. Ohne Token in
-`.env` (oder mit einem kürzer als 32 Zeichen) meldet er `"configured": false` und beantwortet
+`GET /health` verrät nichts Geheimes: `{"status": "ok", "configured": true}`. Ohne Token-Eintrag
+in `.env` (oder mit einem unbrauchbaren) meldet er `"configured": false` und beantwortet
 jeden Auftrag mit 401.
 
 Die `request_id` bleibt über alle Wiederholungen der App gleich; dieselbe Id startet nur eine
@@ -111,17 +112,28 @@ git clone https://github.com/CTreitges/claude-bridge.git ~/claude-bridge
 ~/claude-bridge/install.sh
 ```
 
-`install.sh` legt die venv an, erzeugt eine `.env` mit neuem Token (chmod 600, das Token wird
-nicht ausgegeben), installiert die systemd-User-Unit auf Port 8097 (`PORT=… ./install.sh` für
+`install.sh` legt die venv und eine `.env` (chmod 600) an, installiert die systemd-User-Unit auf Port 8097 (`PORT=… ./install.sh` für
 einen anderen) und startet sie. Es schaltet Linger ein, damit der Dienst ohne Anmeldung läuft,
 und bricht mit dem Journal ab, wenn der Dienst nicht antwortet. Mehrfach ausführbar — eine
 vorhandene `.env` bleibt, wie sie ist. Installiert wird aus `requirements.lock` (exakte Versionen).
 
-Das Token für die App zeigst du **im eigenen Terminal** an (nicht in einer Claude-Session):
+Das Token für die App erzeugst du **im eigenen Terminal** (nicht in einer Claude-Session):
 
 ```bash
-grep ^BRIDGE_TOKEN= ~/claude-bridge/.env | cut -d= -f2-
+cd ~/claude-bridge && python3 -m app.token_setup --new && systemctl --user restart claude-bridge
 ```
+
+Es wird genau einmal angezeigt. In `.env` landet nur der SHA-256-Wert, im Verlauf der Shell steht
+nichts davon. Verloren? Denselben Befehl noch einmal ausführen und das neue Token in der App eintragen.
+
+**Ältere Einrichtung:** Steht in `.env` noch `BRIDGE_TOKEN=<Klartext>`, läuft der Dienst weiter und
+warnt beim Start. Umstellen, ohne das Token in der App zu ändern:
+
+```bash
+cd ~/claude-bridge && python3 -m app.token_setup --convert && systemctl --user restart claude-bridge
+```
+
+Lag das Token vorher im Klartext, ist ein neues (`--new`) sicherer.
 
 ### TLS davor
 
@@ -141,7 +153,7 @@ claude-bridge.example.de {
 `max_size` begrenzt, was ein Fremder ohne Token schicken kann: FastAPI liest den Body, bevor es
 das Token prüft. 256 KB fassen auch 20 000 Zeichen Emoji.
 
-Die Sperre nach falschen Tokens gilt je Absender und liest dafür den letzten Eintrag von
+Die Sperre nach falschen Tokens gilt je Absender (bei IPv6 je /64) und liest dafür den letzten Eintrag von
 `X-Forwarded-For` — den setzt Caddy selbst. Ein anderer Proxy muss das genauso tun.
 
 ### In der App eintragen
@@ -165,7 +177,8 @@ Alles in `.env` (siehe `.env.example`):
 
 | Schlüssel | Pflicht | Bedeutung |
 |---|---|---|
-| `BRIDGE_TOKEN` | ja | Was die App im `Authorization`-Header mitschickt. Mindestens 32 Zeichen. |
+| `BRIDGE_TOKEN_SHA256` | ja | SHA-256 des Tokens, das die App im `Authorization`-Header mitschickt. Setzt `app.token_setup`. |
+| `BRIDGE_TOKEN` | nein | Alte Form im Klartext (mindestens 32 Zeichen). Gilt nur, wenn `BRIDGE_TOKEN_SHA256` leer ist. |
 | `CLAUDE_DEFAULT_MODEL` / `_EFFORT` / `_ULTRACODE` | nein | Standard, wenn das Widget nichts schickt. |
 | `CLAUDE_WORKDIR` | nein | Arbeitsverzeichnis der Sessions (Standard: Home — nie das Verzeichnis der Bridge). |
 | `CLAUDE_MAX_SESSIONS` | nein | Höchstens so viele Bridge-Sessions gleichzeitig (Standard 5). |
@@ -203,7 +216,7 @@ journalctl --user -u claude-bridge -n 50 --no-pager
 ```
 
 ```
-INFO claude-bridge: Auftrag abc-123 → cb-5f0c… (opus, xhigh, Ultracode aus, 87 Zeichen)
+INFO claude-bridge: Auftrag 'abc-123' → cb-5f0c… (opus, xhigh, Ultracode aus, 87 Zeichen)
 ```
 
 - **„Verbindung prüfen" meldet 401** — Token in `.env` und App stimmen nicht überein (oder es

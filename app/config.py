@@ -1,13 +1,17 @@
 """Konfiguration der Bridge.
 
-Geheim ist nur das Token, mit dem sich die App ausweist — es steht in `.env` (chmod 600,
-nie im Repo). Alles andere hat einen Standard und laesst sich in `.env` ueberschreiben.
+Geheim ist nur das Token, mit dem sich die App ausweist. In `.env` (chmod 600, nie im Repo)
+steht davon nur der SHA-256-Wert: Die gestarteten Sessions laufen als derselbe Benutzer und
+koennten ein Token im Klartext lesen. Alles andere hat einen Standard und laesst sich in `.env` ueberschreiben.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -75,9 +79,19 @@ TMUX_WIDTH = 200
 TMUX_HEIGHT = 50
 
 
+def usable(token: str) -> bool:
+    """Lang genug und kein oeffentlicher Platzhalter."""
+    return len(token) >= MIN_TOKEN_LEN and token not in PLACEHOLDER_TOKENS
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class Settings:
-    token: str
+    #: SHA-256 des Tokens, leer = nicht eingerichtet.
+    token_sha256: str
     default_model: str
     default_effort: str
     default_ultracode: bool
@@ -90,7 +104,13 @@ class Settings:
 
     @property
     def configured(self) -> bool:
-        return len(self.token) >= MIN_TOKEN_LEN and self.token not in PLACEHOLDER_TOKENS
+        return bool(self.token_sha256)
+
+    def accepts(self, token: str) -> bool:
+        """Vergleicht in fester Zeit. Die Laenge zaehlt auch hier: Einem Hash sieht man nicht an,
+        dass er von einem kurzen Token stammt."""
+        same = hmac.compare_digest(token_digest(token), self.token_sha256)
+        return same and self.configured and usable(token)
 
 
 def load_env(path: Path | None = None) -> None:
@@ -127,6 +147,24 @@ def _flag(name: str, default: bool) -> bool:
     return value in ("1", "true", "yes", "on", "ja")
 
 
+def _token_sha256() -> str:
+    """Der Hash gilt vor einem BRIDGE_TOKEN. Ist er unbrauchbar, bleibt der Dienst zu, statt
+    auf den Klartext auszuweichen."""
+    digest = os.environ.get("BRIDGE_TOKEN_SHA256", "").strip().lower()
+    if digest:
+        return digest if re.fullmatch(r"[0-9a-f]{64}", digest) else ""
+    token = os.environ.get("BRIDGE_TOKEN", "").strip()
+    return token_digest(token) if usable(token) else ""
+
+
+def warn_about_token() -> None:
+    """Beim Start sagen, was am Token zu tun ist — nie den Wert."""
+    if os.environ.get("BRIDGE_TOKEN", "").strip():
+        log.warning("BRIDGE_TOKEN steht im Klartext in .env — umstellen: python3 -m app.token_setup --convert")
+    if os.environ.get("BRIDGE_TOKEN_SHA256", "").strip() and not _token_sha256():
+        log.warning("BRIDGE_TOKEN_SHA256 ist kein SHA-256-Wert (64 Hex-Zeichen) — der Dienst nimmt nichts an")
+
+
 #: Schon gemeldete Zahlenwerte: `settings()` laeuft bei jeder Anfrage, die Warnung soll nur
 #: einmal je Wert im Log stehen.
 _gemeldet: set[tuple[str, str]] = set()
@@ -154,7 +192,7 @@ def _number(name: str, default: float, *, whole: bool = False) -> float:
 def settings() -> Settings:
     home = Path.home()
     return Settings(
-        token=os.environ.get("BRIDGE_TOKEN", "").strip(),
+        token_sha256=_token_sha256(),
         default_model=_choice("CLAUDE_DEFAULT_MODEL", MODELS, "opus"),
         default_effort=_choice("CLAUDE_DEFAULT_EFFORT", EFFORTS, "xhigh"),
         default_ultracode=_flag("CLAUDE_DEFAULT_ULTRACODE", False),

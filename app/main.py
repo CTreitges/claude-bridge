@@ -9,11 +9,12 @@ Gebunden wird ausschliesslich auf 127.0.0.1; nach aussen fuehrt Caddy mit TLS.
 
 from __future__ import annotations
 
-import hmac
+import ipaddress
 import logging
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -29,6 +30,7 @@ logging.basicConfig(
 log = logging.getLogger("claude-bridge")
 
 config.load_env()
+config.warn_about_token()
 
 app = FastAPI(title="WhisperLoom → Claude Code Bridge", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -71,14 +73,28 @@ def fehler(status: int, meldung: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"status": "error", "detail": meldung})
 
 
+def netz(adresse: str) -> str:
+    """IPv6 auf das /64 gekuerzt: So viele Adressen hat jeder Anschluss, die einzelne sagt
+    nichts. Alles andere bleibt, wie es ist."""
+    try:
+        ip = ipaddress.ip_address(adresse)
+    except ValueError:
+        return adresse
+    if ip.version == 4:
+        return adresse
+    if ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    return str(ipaddress.IPv6Network((int(ip) >> 64 << 64, 64)))
+
+
 def absender(request: Request) -> str:
     """Wer fragt. Hinter Caddy ist der direkte Absender immer 127.0.0.1; die echte Adresse
     steht dann als letzter Eintrag in X-Forwarded-For (den setzt Caddy selbst)."""
     direkt = request.client.host if request.client else ""
     weitergeleitet = request.headers.get("x-forwarded-for", "")
     if direkt in ("127.0.0.1", "::1") and weitergeleitet:
-        return weitergeleitet.split(",")[-1].strip()
-    return direkt
+        return netz(weitergeleitet.split(",")[-1].strip())
+    return netz(direkt)
 
 
 def pruefe_token(request: Request, authorization: Annotated[str, Header()] = "") -> None:
@@ -91,7 +107,7 @@ def pruefe_token(request: Request, authorization: Annotated[str, Header()] = "")
     if auth_failures.blocked(wer):
         raise AuthFehler(429, "Zu viele Fehlversuche — spaeter erneut versuchen")
     schema, _, mitgegeben = authorization.partition(" ")
-    if schema.lower() != "bearer" or not hmac.compare_digest(mitgegeben.strip().encode(), erwartet.token.encode()):
+    if schema.lower() != "bearer" or not erwartet.accepts(mitgegeben.strip()):
         auth_failures.fail(wer)
         log.warning("Falsches oder fehlendes Token von %s", wer)
         raise AuthFehler(401, "Token fehlt oder stimmt nicht")
@@ -100,6 +116,15 @@ def pruefe_token(request: Request, authorization: Annotated[str, Header()] = "")
 @app.exception_handler(AuthFehler)
 async def _auth_fehler(_: Request, exc: AuthFehler) -> JSONResponse:
     return fehler(exc.status, str(exc))
+
+
+@app.exception_handler(RequestValidationError)
+async def _ungueltige_anfrage(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """Nennt Feld und Grund, aber nie den Inhalt: Die Vorgabe von FastAPI schickt das ganze
+    Diktat zurueck und scheitert an Werten, die sich nicht als JSON schreiben lassen."""
+    erster = exc.errors()[0]
+    feld = ".".join(str(teil) for teil in erster["loc"][1:]) or "Anfrage"
+    return fehler(422, f"{feld}: {erster['msg']}")
 
 
 @app.get("/health")
@@ -128,7 +153,7 @@ def task(
     # Reservieren VOR dem Start: zwei gleichzeitige Retries derselben Id duerfen nicht
     # zwei Sessions starten.
     if not store.claim(auftrag.request_id):
-        log.info("Auftrag %s war schon da — keine zweite Session", auftrag.request_id)
+        log.info("Auftrag %r war schon da — keine zweite Session", auftrag.request_id)
         return JSONResponse(
             status_code=202,
             content={"status": "accepted", "request_id": auftrag.request_id, "duplicate": True},
@@ -146,23 +171,24 @@ def task(
         gestartet = sessions.start(s, text, optionen)
     except sessions.TooManySessions as e:
         store.release(auftrag.request_id)
-        log.warning("Auftrag %s abgelehnt: %s", auftrag.request_id, e)
+        log.warning("Auftrag %r abgelehnt: %s", auftrag.request_id, e)
         return fehler(429, str(e))
     except sessions.SessionError as e:
         # Freigeben, damit die App es erneut versuchen kann — sonst waere der Auftrag
         # fuer eine Stunde gesperrt, obwohl nichts passiert ist.
         store.release(auftrag.request_id)
-        log.warning("Auftrag %s nicht gestartet: %s", auftrag.request_id, e)
+        log.warning("Auftrag %r nicht gestartet: %s", auftrag.request_id, e)
         return fehler(503, f"Claude-Session nicht gestartet: {e}")
     except Exception:
         # Rueckfallnetz: ohne Freigabe bekaeme der App-Retry "duplicate", und das Diktat
         # waere still verloren.
         store.release(auftrag.request_id)
-        log.exception("Auftrag %s: unerwarteter Fehler beim Start", auftrag.request_id)
+        log.exception("Auftrag %r: unerwarteter Fehler beim Start", auftrag.request_id)
         return fehler(503, "Claude-Session nicht gestartet: unerwarteter Fehler (siehe Journal)")
 
     log.info(
-        "Auftrag %s → %s (%s, %s, Ultracode %s, %d Zeichen)",
+        # %r: die Kennung kommt von aussen, ein Zeilenumbruch darin faelscht sonst Logzeilen.
+        "Auftrag %r → %s (%s, %s, Ultracode %s, %d Zeichen)",
         auftrag.request_id, gestartet.tmux_name, optionen.model, optionen.effort,
         "an" if optionen.ultracode else "aus", len(text),
     )

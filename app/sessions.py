@@ -52,7 +52,7 @@ SESSION_ENV = {
 #: Was nie in die Umgebung von tmux oder Claude gelangen darf. Startet die Bridge den
 #: tmux-Server selbst, uebernimmt er ihre Umgebung als globale — und jede spaetere Sitzung,
 #: auch eine des Nutzers, haette das Token.
-SECRET_ENV = ("BRIDGE_TOKEN",)
+SECRET_ENV = ("BRIDGE_TOKEN", "BRIDGE_TOKEN_SHA256")
 
 #: Wird an den System-Prompt der Session gehaengt — unsichtbar in der App, anders als ein
 #: Rahmen um das Transkript. Die erste Nachricht bleibt so genau das, was gesprochen wurde.

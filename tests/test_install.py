@@ -56,10 +56,6 @@ def _lauf(repo, env):
     return subprocess.run(["bash", str(repo / "install.sh")], env=env, capture_output=True, text=True, timeout=120)
 
 
-def _token(dotenv):
-    return next(l for l in dotenv.read_text().splitlines() if l.startswith("BRIDGE_TOKEN=")).split("=", 1)[1]
-
-
 def test_install_legt_env_und_unit_an(attrappe):
     repo, home, env, log, _ = attrappe
     lauf = _lauf(repo, env)
@@ -67,9 +63,10 @@ def test_install_legt_env_und_unit_an(attrappe):
 
     dotenv = repo / ".env"
     assert stat.S_IMODE(dotenv.stat().st_mode) == 0o600
-    token = _token(dotenv)
-    assert len(token) >= 32
-    assert token not in lauf.stdout and token not in lauf.stderr
+    # Kein Token auf der Platte: der Dienst bleibt zu, bis token_setup einen Hash eintraegt.
+    assert "BRIDGE_TOKEN_SHA256=" in dotenv.read_text().splitlines()
+    assert "token_setup --new" in lauf.stdout
+    assert "Klartext" not in lauf.stderr
     # Standard-Pfad zu claude: kein Eintrag noetig.
     assert "CLAUDE_BIN=" not in [l.split("=")[0] + "=" for l in dotenv.read_text().splitlines() if not l.startswith("#")]
 
@@ -99,6 +96,8 @@ def test_install_laesst_vorhandene_env_in_ruhe(attrappe):
     lauf = _lauf(repo, env)
     assert lauf.returncode == 0, lauf.stderr
     assert (repo / ".env").read_text() == "BRIDGE_TOKEN=mein-eigenes-token-das-bleiben-soll-1234567\n"
+    assert "token_setup --convert" in lauf.stderr
+    assert "mein-eigenes-token" not in lauf.stdout + lauf.stderr
     assert stat.S_IMODE((repo / ".env").stat().st_mode) == 0o600
 
 
