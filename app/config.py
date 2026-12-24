@@ -127,16 +127,28 @@ def _flag(name: str, default: bool) -> bool:
     return value in ("1", "true", "yes", "on", "ja")
 
 
-def _number(name: str, default: float) -> float:
+#: Schon gemeldete Zahlenwerte: `settings()` laeuft bei jeder Anfrage, die Warnung soll nur
+#: einmal je Wert im Log stehen.
+_gemeldet: set[tuple[str, str]] = set()
+
+
+def _number(name: str, default: float, *, whole: bool = False) -> float:
+    """Zahl groesser 0, mit `whole` auf eine ganze Zahl abgerundet; sonst der Standard."""
     value = os.environ.get(name, "").strip()
     if not value:
         return default
     try:
         number = float(value)
-    except ValueError:
-        log.warning("%s=%r ist keine Zahl, nehme %s", name, value, default)
-        return default
-    return number if number > 0 else default
+        if whole:
+            number = int(number)  # inf und nan scheitern hier, 0.5 wird 0
+    except (ValueError, OverflowError):
+        number = 0
+    if number > 0:
+        return number
+    if (name, value) not in _gemeldet:
+        _gemeldet.add((name, value))
+        log.warning("%s=%r ist unbrauchbar, nehme %s", name, value, default)
+    return default
 
 
 def settings() -> Settings:
@@ -154,6 +166,6 @@ def settings() -> Settings:
         claude_bin=Path(os.environ.get("CLAUDE_BIN") or home / ".local" / "bin" / "claude"),
         state_dir=Path(os.environ.get("CLAUDE_BRIDGE_STATE") or home / ".local" / "state" / "claude-bridge"),
         claude_home=Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude"),
-        max_sessions=int(_number("CLAUDE_MAX_SESSIONS", 5)),
+        max_sessions=_number("CLAUDE_MAX_SESSIONS", 5, whole=True),
         idle_hours=_number("CLAUDE_IDLE_HOURS", 24),
     )
