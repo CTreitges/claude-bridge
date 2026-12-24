@@ -123,6 +123,8 @@ async def _ungueltige_anfrage(_: Request, exc: RequestValidationError) -> JSONRe
     """Nennt Feld und Grund, aber nie den Inhalt: Die Vorgabe von FastAPI schickt das ganze
     Diktat zurueck und scheitert an Werten, die sich nicht als JSON schreiben lassen."""
     erster = exc.errors()[0]
+    if erster["type"] == "json_invalid":
+        return fehler(422, "Die Anfrage ist kein gueltiges JSON")
     feld = ".".join(str(teil) for teil in erster["loc"][1:]) or "Anfrage"
     return fehler(422, f"{feld}: {erster['msg']}")
 

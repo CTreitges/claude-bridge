@@ -248,6 +248,12 @@ def test_nicht_darstellbare_werte_sind_422_statt_500(starts, feld):
     assert starts == []
 
 
+def test_kaputtes_json_bekommt_eine_lesbare_meldung(client):
+    antwort = client.post("/v1/task", content='{"transcript": geheim', headers=KOPF)
+    assert antwort.status_code == 422
+    assert antwort.json() == {"status": "error", "detail": "Die Anfrage ist kein gueltiges JSON"}
+
+
 def test_zeilenumbruch_in_der_kennung_faelscht_keine_logzeile(client, starts, caplog):
     caplog.set_level("INFO", logger="claude-bridge")
     for _ in range(2):  # zweimal: auch die Meldung "war schon da"

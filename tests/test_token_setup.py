@@ -57,6 +57,8 @@ def test_convert_ist_wiederholbar_und_raeumt_klartext_neben_dem_hash_weg(dotenv)
         f'BRIDGE_TOKEN="{TOKEN}"\n',
         f"BRIDGE_TOKEN={TOKEN}\nBRIDGE_TOKEN={TOKEN}x\n",
         "BRIDGE_TOKEN=hier-ein-langes-zufaelliges-token\n",
+        f"BRIDGE_TOKEN={TOKEN}\nBRIDGE_TOKEN=\n",
+        f"BRIDGE_TOKEN_SHA256={DIGEST}\nBRIDGE_TOKEN_SHA256=\nBRIDGE_TOKEN={TOKEN}\n",
     ],
 )
 def test_convert_laesst_unklares_unveraendert(dotenv, inhalt):
@@ -65,6 +67,28 @@ def test_convert_laesst_unklares_unveraendert(dotenv, inhalt):
         token_setup.main(["--convert", "--env", str(dotenv)])
     assert "--new" in str(fehler.value) and TOKEN not in str(fehler.value)
     assert dotenv.read_text(encoding="utf-8") == inhalt
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Symlinks brauchen unter Windows Sonderrechte")
+def test_convert_folgt_einem_symlink(dotenv, tmp_path):
+    ziel = tmp_path / "ablage" / "bridge.env"
+    ziel.parent.mkdir()
+    ziel.write_text(f"BRIDGE_TOKEN={TOKEN}\n", encoding="utf-8")
+    dotenv.symlink_to(ziel)
+    token_setup.main(["--convert", "--env", str(dotenv)])
+    assert dotenv.is_symlink()
+    assert ziel.read_text(encoding="utf-8") == f"BRIDGE_TOKEN_SHA256={DIGEST}\n"
+
+
+def test_convert_weist_auf_ein_auskommentiertes_token_hin(dotenv, capsys):
+    vorlage = "# Ein altes BRIDGE_TOKEN=<Klartext> gilt weiter\n"
+    dotenv.write_text(f"{vorlage}#BRIDGE_TOKEN=frueheres-token\nBRIDGE_TOKEN={TOKEN}\n", encoding="utf-8")
+    token_setup.main(["--convert", "--env", str(dotenv)])
+    aus = capsys.readouterr().out
+    assert "Kommentarzeile" in aus and "frueheres-token" not in aus
+    dotenv.write_text(f"{vorlage}BRIDGE_TOKEN={TOKEN}\n", encoding="utf-8")
+    token_setup.main(["--convert", "--env", str(dotenv)])
+    assert "Kommentarzeile" not in capsys.readouterr().out
 
 
 def test_new_zeigt_das_token_einmal_und_speichert_nur_den_hash(dotenv, monkeypatch, capsys):

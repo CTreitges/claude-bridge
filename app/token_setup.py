@@ -37,28 +37,31 @@ def replace_token(text: str, digest: str) -> str:
     return "\n".join(neu) + "\n"
 
 
-def _values(text: str, name: str) -> list[str]:
+def _value(text: str, name: str) -> str:
     treffer = (_ZEILE.match(line) for line in text.splitlines())
-    return [m.group(2).strip() for m in treffer if m and m.group(1) == name and m.group(2).strip()]
+    werte = [m.group(2).strip() for m in treffer if m and m.group(1) == name]
+    if len(werte) > 1:
+        raise SystemExit(f"{name} steht mehrfach in der Datei. Bitte --new nehmen.")
+    return werte[0] if werte else ""
 
 
 def digest_to_keep(text: str) -> str:
     """Der Hash, der nach dem Umstellen gelten muss, damit die App ihr Token behaelt."""
-    vorhanden = _values(text, "BRIDGE_TOKEN_SHA256")
+    vorhanden = _value(text, "BRIDGE_TOKEN_SHA256")
     if vorhanden:  # gilt schon jetzt vor einem BRIDGE_TOKEN
-        if not re.fullmatch(r"[0-9a-fA-F]{64}", vorhanden[-1]):
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", vorhanden):
             raise SystemExit("BRIDGE_TOKEN_SHA256 ist kein SHA-256-Wert. Bitte --new nehmen.")
-        return vorhanden[-1]
-    tokens = set(_values(text, "BRIDGE_TOKEN"))
-    if not tokens:
+        return vorhanden
+    token = _value(text, "BRIDGE_TOKEN")
+    if not token:
         raise SystemExit("Kein BRIDGE_TOKEN in der Datei. Ein neues Token macht --new.")
-    token = tokens.pop()
-    if tokens or not _EINDEUTIG.fullmatch(token) or not config.usable(token):
-        raise SystemExit("BRIDGE_TOKEN ist nicht eindeutig, zu kurz oder ein Platzhalter. Bitte --new nehmen.")
+    if not _EINDEUTIG.fullmatch(token) or not config.usable(token):
+        raise SystemExit("BRIDGE_TOKEN enthaelt Sonderzeichen, ist zu kurz oder ein Platzhalter. Bitte --new nehmen.")
     return config.token_digest(token)
 
 
 def write_private(path: Path, text: str) -> None:
+    path = path.resolve()  # hinter einem Symlink bliebe sonst der Klartext stehen
     tmp = path.with_name(path.name + ".neu")
     tmp.unlink(missing_ok=True)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -90,7 +93,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {token}\n")
     else:
         write_private(args.env, replace_token(text, digest_to_keep(text)))
-        print("In .env steht jetzt nur noch der SHA-256-Wert. Das Token in der App bleibt gleich.")
+        print("In .env gilt jetzt der SHA-256-Wert. Das Token in der App bleibt gleich.")
+    if re.search(r"^\s*#.*BRIDGE_TOKEN\s*=\s*[^\s<]", text, re.MULTILINE):
+        print("Achtung: In einer Kommentarzeile von .env steht noch ein Token. Bitte von Hand loeschen.")
     print("Danach: systemctl --user restart claude-bridge")
     return 0
 
