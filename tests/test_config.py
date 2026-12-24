@@ -7,6 +7,12 @@ import pytest
 from app import config
 
 
+@pytest.fixture(autouse=True)
+def _noch_nichts_gemeldet(monkeypatch):
+    """Jeder Test beginnt wie ein frisch gestarteter Dienst."""
+    monkeypatch.setattr(config, "_gemeldet", set(), raising=False)
+
+
 @pytest.mark.parametrize("wert", ["gpt", "opus[1m]", "opus sonnet"])
 def test_unbekanntes_modell_faellt_auf_den_standard_zurueck(monkeypatch, caplog, wert):
     monkeypatch.setenv("CLAUDE_DEFAULT_MODEL", wert)
@@ -33,6 +39,30 @@ def test_unbrauchbare_zahlen_fallen_auf_den_standard_zurueck(monkeypatch, wert):
     monkeypatch.setenv("CLAUDE_IDLE_HOURS", wert)
     s = config.settings()
     assert (s.max_sessions, s.idle_hours) == (5, 24)
+
+
+@pytest.mark.parametrize("wert", ["viele", "inf", "1e999", "0.5", "0", "-3", "nan"])
+def test_unbrauchbare_session_zahl_nimmt_den_standard_und_warnt_einmal(monkeypatch, caplog, wert):
+    monkeypatch.setenv("CLAUDE_MAX_SESSIONS", wert)
+    # settings() laeuft bei jeder Anfrage, die Warnung soll das Log nicht fluten.
+    assert [config.settings().max_sessions for _ in range(3)] == [5, 5, 5]
+    warnungen = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnungen) == 1
+    assert f"CLAUDE_MAX_SESSIONS={wert!r}" in warnungen[0]
+
+
+@pytest.mark.parametrize(("wert", "erwartet"), [("1", 1), ("8", 8), (" 3 ", 3), ("", 5)])
+def test_brauchbare_session_zahl_gilt_ohne_warnung(monkeypatch, caplog, wert, erwartet):
+    monkeypatch.setenv("CLAUDE_MAX_SESSIONS", wert)
+    assert config.settings().max_sessions == erwartet
+    assert not caplog.records
+
+
+def test_neuer_falscher_wert_wird_wieder_gemeldet(monkeypatch, caplog):
+    for wert in ("0", "-3"):
+        monkeypatch.setenv("CLAUDE_MAX_SESSIONS", wert)
+        config.settings()
+    assert len(caplog.records) == 2
 
 
 def test_env_datei_ergaenzt_nur_was_fehlt(monkeypatch, tmp_path):
