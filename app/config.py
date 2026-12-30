@@ -62,6 +62,12 @@ PLACEHOLDER_TOKENS = frozenset({"hier-ein-langes-zufaelliges-token"})
 #: Hoechstlaenge eines Transkripts. Ein Diktat ist kein Buch; alles darueber ist ein Fehler.
 MAX_TRANSCRIPT_CHARS = 20_000
 
+#: Groesste Anfrage in Bytes. 20 000 Zeichen brauchen als JSON hoechstens 240 KB (Emoji als \\uXXXX).
+MAX_BODY_BYTES = 256 * 1024
+
+#: Zeitlimit fuer den Befehl aus CLAUDE_START_NOTIFY.
+NOTIFY_TIMEOUT_S = 15
+
 #: Zeitlimit fuer jeden tmux-Aufruf.
 TMUX_TIMEOUT_S = 10
 
@@ -101,6 +107,8 @@ class Settings:
     claude_home: Path
     max_sessions: int
     idle_hours: float
+    #: Befehl, der jede gestartete Session meldet; leer = keiner.
+    start_notify: str
 
     @property
     def configured(self) -> bool:
@@ -206,4 +214,5 @@ def settings() -> Settings:
         claude_home=Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude"),
         max_sessions=_number("CLAUDE_MAX_SESSIONS", 5, whole=True),
         idle_hours=_number("CLAUDE_IDLE_HOURS", 24),
+        start_notify=os.environ.get("CLAUDE_START_NOTIFY", "").strip(),
     )

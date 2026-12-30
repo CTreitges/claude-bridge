@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -52,7 +53,7 @@ SESSION_ENV = {
 #: Was nie in die Umgebung von tmux oder Claude gelangen darf. Startet die Bridge den
 #: tmux-Server selbst, uebernimmt er ihre Umgebung als globale — und jede spaetere Sitzung,
 #: auch eine des Nutzers, haette das Token.
-SECRET_ENV = ("BRIDGE_TOKEN", "BRIDGE_TOKEN_SHA256")
+SECRET_ENV = ("BRIDGE_TOKEN", "BRIDGE_TOKEN_SHA256", "CLAUDE_START_NOTIFY")
 
 #: Wird an den System-Prompt der Session gehaengt — unsichtbar in der App, anders als ein
 #: Rahmen um das Transkript. Die erste Nachricht bleibt so genau das, was gesprochen wurde.
@@ -245,6 +246,33 @@ def reap_idle(settings: config.Settings, now: float | None = None) -> list[str]:
             log.info("Session %s war %.0f h still — beendet", session.tmux_name, settings.idle_hours)
             closed.append(session.tmux_name)
     return closed
+
+
+def notify_start(settings: config.Settings, started: Started) -> None:
+    """Meldet eine gestartete Session ueber den Befehl aus CLAUDE_START_NOTIFY.
+
+    Der Push aus dem System-Prompt haengt am Modell: Es kann ihn vergessen, oder der Auftrag redet
+    es ihm aus. Diese Meldung kommt von der Bridge selbst. Der Titel ist Nutzereingabe und geht
+    ueber stdin, eine Shell ist nicht dazwischen. Ein Fehler steht nur im Protokoll, die Session
+    laeuft ja. Dort steht auch kein Teil des Befehls: er kann ein Geheimnis enthalten.
+    """
+    if not settings.start_notify:
+        return
+    text = f"Claude Bridge: Session gestartet – {started.title}\n{started.tmux_name}\n"
+    try:
+        result = subprocess.run(
+            shlex.split(settings.start_notify),
+            input=text.encode("utf-8", errors="replace"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=config.NOTIFY_TIMEOUT_S,
+            env=clean_env(),
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        log.warning("Start-Meldung fuer %s nicht verschickt: %s", started.tmux_name, type(e).__name__)
+        return
+    if result.returncode != 0:
+        log.warning("Start-Meldung fuer %s nicht verschickt: Exit %d", started.tmux_name, result.returncode)
 
 
 def _tasks_dir(settings: config.Settings) -> Path:

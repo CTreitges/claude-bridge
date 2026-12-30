@@ -9,6 +9,8 @@ from app import config, main, sessions
 from conftest import TOKEN
 
 KOPF = {"Authorization": f"Bearer {TOKEN}"}
+#: Fuer selbst geschriebene Bodys: ohne Content-Type liest FastAPI sie nicht als JSON.
+KOPF_JSON = {**KOPF, "Content-Type": "application/json"}
 
 
 @pytest.fixture
@@ -243,15 +245,23 @@ def test_zu_langes_transkript_422(client, starts):
 @pytest.mark.parametrize("feld", ['"duration_ms": 1e999', '"request_id": "\\ud800"'])
 def test_nicht_darstellbare_werte_sind_422_statt_500(starts, feld):
     client = TestClient(main.app, raise_server_exceptions=False)
-    antwort = client.post("/v1/task", content='{"transcript": "a", "request_id": "r", %s}' % feld, headers=KOPF)
+    antwort = client.post("/v1/task", content='{"transcript": "a", "request_id": "r", %s}' % feld, headers=KOPF_JSON)
     assert antwort.status_code == 422
+    assert feld.split('"')[1] in antwort.json()["detail"]
     assert starts == []
 
 
 def test_kaputtes_json_bekommt_eine_lesbare_meldung(client):
-    antwort = client.post("/v1/task", content='{"transcript": geheim', headers=KOPF)
+    antwort = client.post("/v1/task", content='{"transcript": geheim', headers=KOPF_JSON)
     assert antwort.status_code == 422
     assert antwort.json() == {"status": "error", "detail": "Die Anfrage ist kein gueltiges JSON"}
+
+
+def test_ohne_content_type_422_statt_einer_session(client, starts):
+    """Seit der neuen FastAPI; die App schickt den Kopf immer mit."""
+    antwort = client.post("/v1/task", content='{"transcript": "a", "request_id": "r"}', headers=KOPF)
+    assert antwort.status_code == 422
+    assert antwort.json()["status"] == "error" and starts == []
 
 
 def test_zeilenumbruch_in_der_kennung_faelscht_keine_logzeile(client, starts, caplog):

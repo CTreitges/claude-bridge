@@ -19,7 +19,7 @@ import sys
 
 #: Was nie an claude weitergegeben wird — auch dann nicht, wenn es ueber die globale
 #: Umgebung eines tmux-Servers hereinkommt, den jemand anderes gestartet hat.
-SECRET_ENV = ("BRIDGE_TOKEN", "BRIDGE_TOKEN_SHA256")
+SECRET_ENV = ("BRIDGE_TOKEN", "BRIDGE_TOKEN_SHA256", "CLAUDE_START_NOTIFY")
 
 
 def _melden(path: str, fehler: BaseException) -> None:

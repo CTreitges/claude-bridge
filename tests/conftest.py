@@ -17,5 +17,6 @@ for key in (
     "CLAUDE_BIN",
     "CLAUDE_MAX_SESSIONS",
     "CLAUDE_IDLE_HOURS",
+    "CLAUDE_START_NOTIFY",
 ):
     os.environ[key] = ""

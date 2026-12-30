@@ -13,7 +13,7 @@ import ipaddress
 import logging
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -32,7 +32,15 @@ log = logging.getLogger("claude-bridge")
 config.load_env()
 config.warn_about_token()
 
-app = FastAPI(title="WhisperLoom → Claude Code Bridge", docs_url=None, redoc_url=None, openapi_url=None)
+# max_body_size: gilt auch ohne Reverse-Proxy und zaehlt die wirklich empfangenen Bytes.
+# Context7: starlette v1.11 (routing, "Request body size limits")
+app = FastAPI(
+    title="WhisperLoom → Claude Code Bridge",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    max_body_size=config.MAX_BODY_BYTES,
+)
 
 store = IdempotencyStore(config.IDEMPOTENCY_TTL_S)
 limiter = RateLimiter(config.RATE_LIMIT_PER_MIN)
@@ -138,6 +146,7 @@ def health() -> dict[str, object]:
 @app.post("/v1/task", status_code=202)
 def task(
     auftrag: Task,
+    hintergrund: BackgroundTasks,
     _: Annotated[None, Depends(pruefe_token)] = None,
 ) -> JSONResponse:
     # "Verbindung pruefen" in der App schickt ein leeres Transkript: 400 heisst dort
@@ -194,6 +203,8 @@ def task(
         auftrag.request_id, gestartet.tmux_name, optionen.model, optionen.effort,
         "an" if optionen.ultracode else "aus", len(text),
     )
+    # Nach der Antwort: eine langsame Meldung soll die App nicht warten lassen.
+    hintergrund.add_task(sessions.notify_start, s, gestartet)
     return JSONResponse(
         status_code=202,
         content={
