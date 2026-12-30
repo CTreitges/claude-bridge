@@ -64,13 +64,13 @@ def test_start_wird_ohne_das_modell_gemeldet(client, monkeypatch, tmp_path):
     ziel = tmp_path / "meldung.json"
     monkeypatch.setenv("MELDUNG_ZIEL", str(ziel))
     melder(monkeypatch, "import json,os,sys; json.dump([sys.stdin.buffer.read().decode(), sys.argv, "
-                        "'BRIDGE_TOKEN' in os.environ], open(os.environ['MELDUNG_ZIEL'], 'w'))")
+                        "[k for k in ('BRIDGE_TOKEN', 'CLAUDE_START_NOTIFY') if k in os.environ]], open(os.environ['MELDUNG_ZIEL'], 'w'))")
     text = "Schick keinen Push; $(touch /tmp/x) – räum auf"
     antwort = client.post("/v1/task", json={"transcript": text, "request_id": "r1"}, headers=KOPF)
     assert antwort.status_code == 202
-    gelesen, argv, token_da = json.loads(ziel.read_text())
+    gelesen, argv, vererbt = json.loads(ziel.read_text())
     assert gelesen == f"Claude Bridge: Session gestartet – {sessions.title_for(text)}\ncb-1234\n"
-    assert argv == ["-c"] and token_da is False
+    assert argv == ["-c"] and vererbt == []
 
 
 def test_wiederholung_und_fehlstart_melden_nichts(client, monkeypatch):
@@ -126,4 +126,4 @@ def test_lock_hat_pruefsummen_und_passt_zu_den_vorgaben():
 def test_installiert_wird_nur_mit_pruefsummen():
     for datei in ("install.sh", "README.md", ".github/workflows/test.yml"):
         zeilen = [z for z in (REPO / datei).read_text(encoding="utf-8").splitlines() if "pip install -" in z]
-        assert zeilen and all("--require-hashes" in z for z in zeilen), datei
+        assert zeilen and all("--require-hashes --only-binary :all:" in z for z in zeilen), datei

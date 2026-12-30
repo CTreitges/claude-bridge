@@ -19,7 +19,7 @@ App, dieselbe Art der Einrichtung.
 ## Was du brauchst
 
 - Einen Rechner, der dauerhaft läuft und aus dem Internet erreichbar ist (VPS, Heimserver mit
-  Portfreigabe oder Tailscale), mit **Python 3.11+** samt `python3-venv`, **tmux** und **curl**.
+  Portfreigabe oder Tailscale), mit **Python 3.11 bis 3.14** samt `python3-venv`, **tmux** und **curl**.
 - **Claude Code**, angemeldet mit einem claude.ai-Konto (Remote Control braucht das), unter
   `~/.local/bin/claude`. Einmal von Hand im Arbeitsverzeichnis (Standard: Home) gestartet, damit
   der Vertrauens-Dialog erledigt ist.
@@ -247,7 +247,7 @@ INFO claude-bridge: Auftrag 'abc-123' → cb-5f0c… (opus, xhigh, Ultracode aus
 ## Tests
 
 ```bash
-.venv/bin/pip install --require-hashes -r requirements-dev.txt
+.venv/bin/pip install --require-hashes --only-binary :all: -r requirements-dev.txt
 .venv/bin/python -m pytest tests -q
 ```
 
