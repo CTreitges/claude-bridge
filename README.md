@@ -94,7 +94,7 @@ Content-Type: application/json
 | 400 | Transkript leer (`bridge: "claude-bridge"` weist den Dienst für „Verbindung prüfen“ aus) |
 | 401 | Token fehlt oder stimmt nicht, oder der Dienst hat keins (≥ 32 Zeichen) |
 | 413 | Anfrage größer als 256 KB |
-| 422 | Transkript länger als 20 000 Zeichen, unbekanntes Modell oder Effort |
+| 422 | Transkript länger als 20 000 Zeichen, unbekanntes Modell oder Effort, kein gültiges JSON oder `Content-Type: application/json` fehlt |
 | 429 | mehr als 6 Aufträge pro Minute · schon 5 Sessions offen · 10 falsche Tokens in 10 Minuten vom selben Anschluss |
 | 503 | Session ließ sich nicht starten — die `request_id` wird wieder freigegeben |
 
