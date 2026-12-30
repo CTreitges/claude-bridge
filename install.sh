@@ -29,7 +29,7 @@ if [ ! -x .venv/bin/pip ]; then
   rm -rf .venv
   python3 -m venv .venv || fehlt "python3-venv (sudo apt install python3-venv)"
 fi
-.venv/bin/pip install -q -r requirements.lock
+.venv/bin/pip install -q --require-hashes -r requirements.lock
 
 echo "== .env"
 if [ -f .env ]; then

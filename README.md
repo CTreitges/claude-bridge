@@ -93,6 +93,7 @@ Content-Type: application/json
 | 202 | Session läuft (`session`, `title`, `model`, `effort`, `ultracode`; `duplicate: true`, wenn die `request_id` schon da war) |
 | 400 | Transkript leer (`bridge: "claude-bridge"` weist den Dienst für „Verbindung prüfen“ aus) |
 | 401 | Token fehlt oder stimmt nicht, oder der Dienst hat keins (≥ 32 Zeichen) |
+| 413 | Anfrage größer als 256 KB |
 | 422 | Transkript länger als 20 000 Zeichen, unbekanntes Modell oder Effort |
 | 429 | mehr als 6 Aufträge pro Minute · schon 5 Sessions offen · 10 falsche Tokens in 10 Minuten vom selben Anschluss |
 | 503 | Session ließ sich nicht starten — die `request_id` wird wieder freigegeben |
@@ -115,7 +116,8 @@ git clone https://github.com/CTreitges/claude-bridge.git ~/claude-bridge
 `install.sh` legt die venv und eine `.env` (chmod 600) an, installiert die systemd-User-Unit auf Port 8097 (`PORT=… ./install.sh` für
 einen anderen) und startet sie. Es schaltet Linger ein, damit der Dienst ohne Anmeldung läuft,
 und bricht mit dem Journal ab, wenn der Dienst nicht antwortet. Mehrfach ausführbar — eine
-vorhandene `.env` bleibt, wie sie ist. Installiert wird aus `requirements.lock` (exakte Versionen).
+vorhandene `.env` bleibt, wie sie ist. Installiert wird aus `requirements.lock` (exakte
+Versionen mit Prüfsummen; pip lehnt eine Datei ab, die nicht dazu passt).
 
 Das Token für die App erzeugst du **im eigenen Terminal** (nicht in einer Claude-Session):
 
@@ -151,7 +153,8 @@ claude-bridge.example.de {
 ```
 
 `max_size` begrenzt, was ein Fremder ohne Token schicken kann: FastAPI liest den Body, bevor es
-das Token prüft. 256 KB fassen auch 20 000 Zeichen Emoji.
+das Token prüft. Der Dienst hat dieselbe Grenze noch einmal selbst (`MAX_BODY_BYTES`). 256 KB
+fassen auch 20 000 Zeichen Emoji.
 
 Die Sperre nach falschen Tokens gilt je Absender (bei IPv6 je /64) und liest dafür den letzten Eintrag von
 `X-Forwarded-For` — den setzt Caddy selbst. Ein anderer Proxy muss das genauso tun.
@@ -183,10 +186,18 @@ Alles in `.env` (siehe `.env.example`):
 | `CLAUDE_WORKDIR` | nein | Arbeitsverzeichnis der Sessions (Standard: Home — nie das Verzeichnis der Bridge). |
 | `CLAUDE_MAX_SESSIONS` | nein | Höchstens so viele Bridge-Sessions gleichzeitig (Standard 5). |
 | `CLAUDE_IDLE_HOURS` | nein | Sessions, die so lange nichts geschrieben haben, schließt die Bridge vor dem nächsten Start (Standard 24). |
+| `CLAUDE_START_NOTIFY` | nein | Befehl, der jede gestartete Session meldet, siehe unten (Standard: keiner). |
 | `CLAUDE_BIN` | nein | Pfad zu `claude` (Standard `~/.local/bin/claude`). |
 
 Nach jeder Änderung: `systemctl --user restart claude-bridge`. Laufende Sessions überleben den
 Neustart (`KillMode=process`).
+
+**Eigene Start-Meldung:** Den Push beim Start schickt Claude selbst, er kann also ausbleiben. Soll jede
+Session sicher gemeldet werden, trag in `CLAUDE_START_NOTIFY` einen Befehl ein. Die Bridge ruft ihn
+nach jedem Start auf und gibt ihm Titel und Name der Session über stdin, zum Beispiel
+`hermes send --to telegram --file -` mit vollem Pfad oder ein eigenes Skript. Eine Shell ist nicht
+dazwischen, `|` und `>` gehen also nicht. Zugangsdaten gehören nicht in diesen Eintrag. Scheitert der
+Befehl, steht das im Journal.
 
 ## Sessions verwalten
 
@@ -236,12 +247,20 @@ INFO claude-bridge: Auftrag 'abc-123' → cb-5f0c… (opus, xhigh, Ultracode aus
 ## Tests
 
 ```bash
-.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pip install --require-hashes -r requirements-dev.txt
 .venv/bin/python -m pytest tests -q
 ```
 
 Es startet nie eine echte Claude-Session. Die Integrationstests nehmen ein echtes tmux mit
 eigenem Server und ein falsches `claude`, das nur seine Argumente aufschreibt.
+
+### Pakete anheben
+
+Version in `requirements.txt` ändern, dann beide Dateien mit [uv](https://docs.astral.sh/uv/) neu erzeugen:
+
+```bash
+./lock.sh
+```
 
 ## Lizenz
 
